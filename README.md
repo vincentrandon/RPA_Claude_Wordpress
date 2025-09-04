@@ -1,0 +1,50 @@
+Claude Desktop + WordPress Automation (macOS)
+===========================================
+
+This tool automates a workflow in Claude Desktop to generate SEO titles for scheduled WordPress posts and updates them via the WordPress REST API.
+
+What it does
+- Opens Claude Desktop, goes to `Projets`, searches `wordpress`, and opens `Wordpress Posts`.
+- Sends an initial instruction (in French) that asks Claude to respond only with a strict JSON containing `best_seo_title`.
+- For each WordPress site, fetches posts scheduled for tomorrow (status `future`), sends the post content to Claude, then waits for you to copy Claude's JSON reply to the clipboard. The script parses it and updates the WordPress post title.
+
+Prerequisites
+- macOS with Claude Desktop installed.
+- Allow Accessibility for your terminal app (System Settings → Privacy & Security → Accessibility).
+- Python 3.9+ and a virtual environment.
+- WordPress Application Passwords enabled for each site (Users → Profile → Application Passwords).
+
+Install
+1) Create and activate venv, then install requirements:
+   python -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+
+2) Configure your sites:
+   - Copy `config/sites.yaml.sample` → `config/sites.yaml`
+   - Fill in `base_url`, `username`, and `application_password` for each site
+
+3) Calibrate Claude UI points once (keeps coordinates in `config/ui_points.json`):
+   python claude_wp_automation.py calibrate
+   Follow prompts to point at:
+   - Projets button
+   - Rechercher des projets input
+   - Wordpress Posts item (after typing `wordpress`)
+   - Chat input area
+
+Run
+- For a single site:
+  python claude_wp_automation.py run --site your_site_key
+
+- For all configured sites:
+  python claude_wp_automation.py run --all
+
+Workflow notes
+- After sending each post, the script pauses and asks you to copy Claude’s reply (Cmd+C). Press Enter in the terminal to continue. The script reads the clipboard, parses JSON, and updates the post.
+- This semi-automated step avoids brittle UI scraping for Claude’s response.
+
+Troubleshooting
+- If clicks don’t hit the right UI elements, re-run calibration and ensure the Claude window is maximized and not moved between calibration and runs.
+- If your WordPress site returns errors, verify Application Password permissions and that the REST API is enabled.
+- If Claude outputs anything except the strict JSON, copy only the JSON or re-ask Claude to output only the JSON block.
+
