@@ -1,0 +1,18 @@
+{
+  "btn_projets": {
+    "x": 191,
+    "y": 206
+  },
+  "input_rechercher_projets": {
+    "x": 612,
+    "y": 144
+  },
+  "item_wordpress_posts": {
+    "x": 581,
+    "y": 300
+  },
+  "chat_input": {
+    "x": 464,
+    "y": 218
+  }
+}
