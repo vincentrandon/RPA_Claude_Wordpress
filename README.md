@@ -14,6 +14,11 @@ Prerequisites
 - Python 3.9+ and a virtual environment.
 - WordPress Application Passwords enabled for each site (Users → Profile → Application Passwords).
 
+Quick start (macOS)
+- Run the bootstrap script to install system deps, create venv and install Python packages:
+  ./setup_mac.sh
+- French guide available at docs/guide_fr.md
+
 Install
 1) Create and activate venv, then install requirements:
    python -m venv venv
