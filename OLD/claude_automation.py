@@ -203,9 +203,9 @@ class ClaudeAutomation:
                         continue
             
             # Type "wordpress" in the search field
-            print("Typing 'wordpress' in search field...")
+            print("Typing 'wordpress post fr' in search field...")
             time.sleep(1)
-            pyautogui.write("wordpress")
+            pyautogui.write("wordpress post fr")
             
             # Optional: press Enter to execute search
             time.sleep(1)

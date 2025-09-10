@@ -16,7 +16,8 @@ calibration to capture on-screen coordinates for key clicks in Claude. Run:
 then follow prompts to point at:
 - "Projets" button
 - "Rechercher des projets" input
-- "Wordpress Posts" item (after typing "wordpress")
+- "Wordpress Posts" item (after typing "wordpress post")
+- First conversation in the project (after opening the project)
 - Chat input area ("Comment puis-je vous aider ?" / "Répondre à Claude...")
 
 Usage examples:
@@ -69,6 +70,8 @@ class SiteConfig:
     base_url: str
     username: str
     application_password: str
+    languages: Optional[List[str]] = None
+    exclude_languages: Optional[List[str]] = None
 
 
 def load_sites_config() -> Dict[str, SiteConfig]:
@@ -85,6 +88,8 @@ def load_sites_config() -> Dict[str, SiteConfig]:
             base_url=data["base_url"].rstrip("/"),
             username=data["username"],
             application_password=data["application_password"],
+            languages=[str(x).lower() for x in (data.get("languages") or [])] or None,
+            exclude_languages=[str(x).lower() for x in (data.get("exclude_languages") or [])] or None,
         )
     if not sites:
         raise ValueError("No sites found in config/sites.yaml under key 'sites'.")
@@ -162,7 +167,7 @@ class WordPressClient:
             raise requests.HTTPError(f"{method} {url} -> {resp.status_code}: {resp.text}")
         return resp
 
-    def get_scheduled_for_tomorrow(self, per_page: int = 100) -> List[Dict[str, Any]]:
+    def get_scheduled_for_tomorrow(self, per_page: int = 100, lang: Optional[str] = None) -> List[Dict[str, Any]]:
         # Fetch future posts and filter locally to tomorrow (site local time assumed ≈ system time)
         posts: List[Dict[str, Any]] = []
         page = 1
@@ -177,10 +182,14 @@ class WordPressClient:
                 "GET",
                 "/posts",
                 params={
-                    "status": "future",
-                    "per_page": per_page,
-                    "page": page,
-                    "_fields": "id,title,content,date,date_gmt,link",
+                    k: v for k, v in {
+                        "status": "future",
+                        "per_page": per_page,
+                        "page": page,
+                        "_fields": "id,title,content,date,date_gmt,link",
+                        # WPML/Polylang commonly support `lang` to filter posts.
+                        "lang": (lang or None),
+                    }.items() if v is not None
                 },
             )
             batch = resp.json()
@@ -265,7 +274,7 @@ def prompt_point(label: str) -> Dict[str, int]:
 def calibrate_ui_points() -> None:
     ensure_config_dir()
     print("Calibration Claude Desktop — assurez-vous que la fenêtre est au premier plan et stable.")
-    print("Vous allez pointer successivement sur 4 éléments dans Claude.")
+    print("Vous allez pointer successivement sur 5 éléments dans Claude.")
     print("Astuce: maximisez la fenêtre de Claude pour une meilleure stabilité.")
     time.sleep(1)
 
@@ -278,8 +287,10 @@ def calibrate_ui_points() -> None:
     points = {}
     points["btn_projets"] = prompt_point("le bouton 'Projets'")
     points["input_rechercher_projets"] = prompt_point("le champ 'Rechercher des projets'")
-    print("Tapez 'wordpress' dans ce champ avant de capturer l'élément suivant.")
+    print("Tapez 'wordpress post' dans ce champ avant de capturer l'élément suivant.")
     points["item_wordpress_posts"] = prompt_point("l'item de liste 'Wordpress Posts' (ou similaire)")
+    print("Cliquez maintenant sur cet item pour ouvrir le projet, attendez l'affichage des conversations.")
+    points["first_conversation"] = prompt_point("la première conversation de la liste du projet")
     points["chat_input"] = prompt_point("la zone de saisie du chat (en bas)")
 
     save_ui_points(points)
@@ -300,8 +311,191 @@ def type_text(text: str, delay: float = 0.0):
 
 def paste_text(text: str):
     # Place text into clipboard then Cmd+V for reliability with special chars
-    pyperclip.copy(text)
-    pyautogui.hotkey("command", "v")
+    # Use macOS pbcopy for large payloads to avoid transient clipboard issues
+    try:
+        p = subprocess.Popen(["pbcopy"], stdin=subprocess.PIPE)
+        _ = p.communicate(input=text.encode("utf-8"))
+    except Exception:
+        # Fallback to pyperclip if pbcopy unavailable
+        pyperclip.copy(text)
+    # Give the system time to register large clipboards
+    time.sleep(0.6 if len(text or "") > 20000 else 0.2)
+    # Prefer menu-based paste (handles complex focus/IME better), fallback to Cmd+V
+    if not paste_via_menu():
+        print("DEBUG: Menu paste failed; using Cmd+V fallback…")
+        try:
+            pyautogui.keyDown("command")
+            pyautogui.press("v")
+            pyautogui.keyUp("command")
+        except Exception:
+            # Fallback to hotkey
+          pyautogui.hotkey("command", "v")
+
+
+def paste_via_menu() -> bool:
+    """Trigger Edit→Paste (French: Modifier/Édition → Coller) via AppleScript.
+    Returns True if the click command succeeded.
+    """
+    script = (
+        'tell application "System Events"\n'
+        '  repeat with pname in {"Claude", "Claude Desktop"}\n'
+        '    try\n'
+        '      tell process pname\n'
+        '        set frontmost to true\n'
+        '        repeat with m in {"Modifier", "Édition", "Edition", "Edit"}\n'
+        '          try\n'
+        '            click menu item "Coller" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '          try\n'
+        '            click menu item "Paste" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '        end repeat\n'
+        '      end tell\n'
+        '    end try\n'
+        '  end repeat\n'
+        'end tell\n'
+        'return "fail"'
+    )
+    out = _osascript(script)
+    if out.strip().lower() == 'ok':
+        print("DEBUG: Pasted via menu ‘Coller/Paste’.")
+        return True
+    return False
+
+
+def select_all_via_menu() -> bool:
+    """Trigger Edit/Modifier → Select All/Tout sélectionner via AppleScript."""
+    script = (
+        'tell application "System Events"\n'
+        '  repeat with pname in {"Claude", "Claude Desktop"}\n'
+        '    try\n'
+        '      tell process pname\n'
+        '        set frontmost to true\n'
+        '        repeat with m in {"Modifier", "Édition", "Edition", "Edit"}\n'
+        '          try\n'
+        '            click menu item "Tout sélectionner" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '          try\n'
+        '            click menu item "Select All" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '        end repeat\n'
+        '      end tell\n'
+        '    end try\n'
+        '  end repeat\n'
+        'end tell\n'
+        'return "fail"'
+    )
+    out = _osascript(script)
+    if out.strip().lower() == 'ok':
+        print("DEBUG: Selected all via menu ‘Tout sélectionner/Select All’.")
+        return True
+    return False
+
+
+def copy_via_menu() -> bool:
+    """Trigger Edit/Modifier → Copy/Copier via AppleScript."""
+    script = (
+        'tell application "System Events"\n'
+        '  repeat with pname in {"Claude", "Claude Desktop"}\n'
+        '    try\n'
+        '      tell process pname\n'
+        '        set frontmost to true\n'
+        '        repeat with m in {"Modifier", "Édition", "Edition", "Edit"}\n'
+        '          try\n'
+        '            click menu item "Copier" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '          try\n'
+        '            click menu item "Copy" of menu m of menu bar 1\n'
+        '            return "ok"\n'
+        '          end try\n'
+        '        end repeat\n'
+        '      end tell\n'
+        '    end try\n'
+        '  end repeat\n'
+        'end tell\n'
+        'return "fail"'
+    )
+    out = _osascript(script)
+    if out.strip().lower() == 'ok':
+        print("DEBUG: Copied via menu ‘Copier/Copy’.")
+        return True
+    return False
+
+
+def focus_chat_input(points: Dict[str, Dict[str, int]]):
+    """Robustly focus the chat input ("Répondre à Claude") with a few retries/offsets."""
+    cx = points["chat_input"]["x"]
+    cy = points["chat_input"]["y"]
+    focus_claude()
+    # Ensure we're near the bottom of the conversation
+    try:
+        pyautogui.scroll(-1200)
+        time.sleep(0.2)
+    except Exception:
+        pass
+    # Try a sequence of clicks to catch the editable area
+    for dx, dy in [(0, 0), (0, -10), (50, -6), (80, -8), (120, -10)]:
+        pyautogui.moveTo(cx + dx, cy + dy, duration=0.18)
+        pyautogui.click()
+        time.sleep(0.24)
+        # Tiny type/backspace to lock focus without polluting content
+        try:
+            pyautogui.typewrite(" ")
+            time.sleep(0.05)
+            pyautogui.press("backspace")
+        except Exception:
+            pass
+    # Final click directly on the calibrated point
+    pyautogui.moveTo(cx, cy, duration=0.15)
+    pyautogui.click()
+    time.sleep(0.2)
+
+
+# Note: menu-based single paste is reliable; chunking is no longer needed.
+
+
+def send_message_html(points: Dict[str, Dict[str, int]], html: str):
+    """Focus the chat input, paste HTML content, and send with Enter."""
+    payload_len = len(html or "")
+    print(f"DEBUG: Preparing to send payload of {payload_len} chars")
+    print("DEBUG: Focusing chat input…")
+    # Ensure focus and small settle
+    focus_chat_input(points)
+    time.sleep(0.5)
+    # Re-click input right before actions to avoid losing focus
+    try:
+        click_point(points["chat_input"])  # ensure focus retained
+    except Exception:
+        pass
+    time.sleep(0.2)
+    # Marker technique: type a marker, move cursor left, paste, then delete marker
+    print("DEBUG: Typing marker 'a' to assert focus…")
+    pyautogui.typewrite("a")
+    time.sleep(0.08)
+    pyautogui.press("left")
+    time.sleep(0.08)
+    print("DEBUG: Pasting full payload via menu…")
+    paste_text(html)
+    # Allow UI to insert content
+    time.sleep(0.8 if payload_len > 20000 else 0.5)
+    print("DEBUG: Deleting marker 'a' after paste…")
+    pyautogui.press("delete")
+    time.sleep(0.1)
+    # Send
+    print("DEBUG: Pressing Enter to send…")
+    pyautogui.press("enter")
+    # Give Claude time to register the message
+    time.sleep(0.6)
+    # Try a gentle scroll to ensure newest input area remains visible
+    try:
+        pyautogui.scroll(-400)
+    except Exception:
+        pass
 
 
 # -------------
@@ -314,6 +508,41 @@ def _osascript(cmd: str) -> str:
         return out
     except subprocess.CalledProcessError:
         return ""
+
+
+def show_completion_notification(title: str, message: str, sound: str = "default"):
+    """Display a native macOS notification using osascript."""
+    # Use proper AppleScript string formatting
+    script = [
+        'display notification',
+        f'"{message}"',
+        'with title',
+        f'"{title}"',
+        'sound name',
+        f'"{sound}"'
+    ]
+    try:
+        _osascript(' '.join(script))
+    except Exception as e:
+        print(f"Erreur lors de l'affichage de la notification: {e}")
+
+
+def show_completion_dialog(title: str, message: str):
+    """Display a native macOS dialog box using osascript."""
+    # Use proper AppleScript string formatting
+    script = [
+        'display dialog',
+        f'"{message}"',
+        'with title',
+        f'"{title}"',
+        'buttons {"OK"}',
+        'default button "OK"',
+        'with icon note'
+    ]
+    try:
+        _osascript(' '.join(script))
+    except Exception as e:
+        print(f"Erreur lors de l'affichage de la boîte de dialogue: {e}")
 
 
 def is_claude_running() -> bool:
@@ -445,8 +674,8 @@ def select_all_french_keyboard():
     """Execute Cmd+A for French AZERTY keyboard.
     On AZERTY, the physical Q key produces the 'A' character for Select All.
     """
-    # On French AZERTY keyboard, to get Cmd+A (Select All), we press Cmd+Q
-    pyautogui.hotkey("command", "q")
+    # Regardless of layout, pyautogui expects the logical key 'a' for Select All
+    pyautogui.hotkey("command", "a")
 
 
 def try_select_all_last_json(points: Dict[str, Dict[str, int]], site_key: str, timeout: float = 25.0) -> Optional[Dict[str, Any]]:
@@ -487,22 +716,24 @@ def try_select_all_last_json(points: Dict[str, Dict[str, int]], site_key: str, t
             
         # Use Cmd+A properly adapted for French AZERTY keyboard
         try:
-            # Select all - using proper French keyboard mapping
-            select_all_french_keyboard()
-            time.sleep(0.1)
-            
+            # Prefer menu-based Select All to avoid keyboard layout issues
+            if not select_all_via_menu():
+                select_all_french_keyboard()
+            time.sleep(0.15)
+
             # Verify Claude is still running after selection
             if not is_claude_running() or claude_window_count() == 0:
                 print("Claude Desktop s'est fermé pendant la sélection")
                 return None
-                
-            # Copy the selection
-            pyautogui.hotkey("command", "c")
-            time.sleep(0.2)
-            
+
+            # Copy via menu for reliability; fallback to Cmd+C
+            if not copy_via_menu():
+                pyautogui.hotkey("command", "c")
+            time.sleep(0.25)
+
         except Exception as e:
-            print(f"Erreur lors de la sélection: {e}")
-            time.sleep(0.5)
+            print(f"Erreur lors de la sélection/copie: {e}")
+            time.sleep(0.4)
             continue
             
         data = (pyperclip.paste() or "").strip()
@@ -514,18 +745,17 @@ def try_select_all_last_json(points: Dict[str, Dict[str, int]], site_key: str, t
             continue
         last_clip = data
 
-        # Extract all JSONs and pick the last one that is not seen yet
+        # Extract all JSONs and prefer the last; if seen-filter applies, pick last unseen
         objs = _extract_all_json_with_key(data, key="best_seo_title")
         if not objs:
-            time.sleep(0.25)
+            time.sleep(0.2)
             continue
-        # Iterate from last to first to find a new one
+        # Prefer newest unseen
         for obj in reversed(objs):
             if not is_json_seen(site_key, obj):
                 return obj
-
-        # If all seen, wait a bit and try again (new answer may still be coming)
-        time.sleep(0.4)
+        # Otherwise, return the last one
+        return objs[-1]
 
     return None
 
@@ -560,13 +790,37 @@ def goto_wordpress_project(points: Dict[str, Dict[str, int]]):
     # pyautogui.press("backspace")
     # time.sleep(0.2)
 
+    # Select any existing text (triple-click) then paste search term
+    try:
+        pyautogui.click(clicks=3, interval=0.15)
+        time.sleep(0.2)
+    except Exception:
+        pass
     # Paste to avoid keyboard layout issues (e.g., AZERTY mapping)
-    paste_text("wordpress")
+    # Search for the project using the user's phrasing: "wordpress post"
+    paste_text("wordpress post")
     time.sleep(1.0)
 
-    click_point(points["item_wordpress_posts"])  # Open the project
+    # Prefer keyboard navigation: open first result with Down + Enter
+    try:
+        pyautogui.press("down")
+        time.sleep(0.1)
+        pyautogui.press("enter")
+    except Exception:
+        # Fallback to calibrated click if needed
+        click_point(points["item_wordpress_posts"])  # Open the project
     # Give time for project to load
     time.sleep(2.5)
+
+    # Click the first conversation within the project, if calibrated
+    try:
+        fc = points.get("first_conversation")
+        if fc:
+            click_point(fc)
+            time.sleep(1.2)
+    except Exception:
+        # If not available, proceed — later steps will still target chat input
+        pass
 
 
 INITIAL_INSTRUCTION = (
@@ -576,6 +830,86 @@ INITIAL_INSTRUCTION = (
     "Sans texte additionnel, pas de commentaires. Lorsque je fournis un nouvel article, reste dans la même conversation et renvoie uniquement ce JSON."
 )
 
+
+def _detect_lang_from_link(link: str) -> Optional[str]:
+    try:
+        from urllib.parse import urlparse, parse_qs
+        u = urlparse(link or "")
+        # Query param hints (WPML/Polylang)
+        qs = parse_qs(u.query or "")
+        for key in ("lang", "wpml_language"):
+            v = qs.get(key)
+            if v and isinstance(v, list) and v[0]:
+                return v[0].lower()
+        # Path segment hints like /en/ or /fr/
+        parts = [p for p in (u.path or "").split("/") if p]
+        if parts:
+            head = parts[0].lower()
+            if head in ("en", "fr", "en-us", "en-gb", "fr-fr"):
+                # Normalize common variants
+                if head.startswith("en"):
+                    return "en"
+                if head.startswith("fr"):
+                    return "fr"
+        # Subdomain like en.domain.tld
+        host = (u.hostname or "").lower()
+        if host.startswith("en."):
+            return "en"
+        if host.startswith("fr."):
+            return "fr"
+    except Exception:
+        pass
+    return None
+
+
+def goto_language_project(points: Dict[str, Dict[str, int]], lang: str):
+    term = f"wordpress post {lang.lower()}".strip()
+    # Ensure app focused and window normalized
+    focus_claude()
+    wait_until(lambda: is_claude_running() and claude_window_count() > 0, timeout=20)
+    sw, sh = pyautogui.size()
+    set_claude_window_bounds(20, 40, max(1000, sw - 40), max(700, sh - 80))
+    time.sleep(0.6)
+
+    click_point(points["btn_projets"], y_safety_offset=10)
+    time.sleep(0.8)
+    click_point(points["input_rechercher_projets"])  # Focus search
+    time.sleep(0.4)
+    # Triple-click to select existing search, clear, then paste
+    try:
+        pyautogui.click(clicks=3, interval=0.12)
+        time.sleep(0.15)
+    except Exception:
+        pass
+    try:
+        pyautogui.press("backspace")
+        time.sleep(0.1)
+    except Exception:
+        pass
+    paste_text(term)
+    time.sleep(1.0)
+    # Try keyboard open of the first result
+    try:
+        pyautogui.press("down")
+        time.sleep(0.12)
+        pyautogui.press("enter")
+    except Exception:
+        pass
+    time.sleep(0.8)
+    # Fallback: click a calibrated item if available (lang-specific first)
+    lang_item_key = f"item_wordpress_posts_{lang.lower()}"
+    target_item = points.get(lang_item_key) or points.get("item_wordpress_posts")
+    if target_item:
+        click_point(target_item)
+        time.sleep(1.2)
+    # Enter first conversation and be ready to paste
+    fc = points.get("first_conversation")
+    if fc:
+        click_point(fc)
+        time.sleep(0.8)
+    # Focus chat input area (even if we couldn't click first_conversation)
+    click_point(points["chat_input"])  # bottom input
+    time.sleep(0.6)
 
 class ClaudeWatchdog(threading.Thread):
     def __init__(self, interval: float = 1.0, grace_seconds: float = 8.0, try_relaunch: bool = True, relaunch_wait: float = 4.0):
@@ -642,61 +976,100 @@ def wait_for_clipboard_json(prompt: str = "") -> Dict[str, Any]:
 def run_for_site(site: SiteConfig, points: Dict[str, Dict[str, int]]):
     print(f"Site: {site.key} — récupération des articles programmés pour demain…")
     wp = WordPressClient(site)
-    posts = wp.get_scheduled_for_tomorrow()
-    if not posts:
+
+    # Determine languages to fetch. Default to fr/en if not specified.
+    languages = (site.languages or ["fr", "en"])
+    # Apply exclusion list if provided
+    if site.exclude_languages:
+        excl = set(site.exclude_languages)
+        languages = [l for l in languages if l not in excl]
+    if not languages:
+        print("Aucune langue à traiter après exclusion. Passage du site…")
+        return
+
+    posts_by_lang: Dict[str, List[Dict[str, Any]]] = {}
+    total = 0
+    for lang in languages:
+        try:
+            batch = wp.get_scheduled_for_tomorrow(lang=lang)
+        except Exception as e:
+            print(f"Avertissement: échec de récupération pour langue '{lang}': {e}")
+            batch = []
+        # Annotate language (fallback to detection from URL)
+        annotated: List[Dict[str, Any]] = []
+        for p in batch:
+            p2 = dict(p)
+            p2["_lang"] = lang or _detect_lang_from_link(p.get("link", "")) or lang
+            annotated.append(p2)
+        if annotated:
+            posts_by_lang[lang] = annotated
+            total += len(annotated)
+
+    # Fallback: if nothing found for configured languages, try without lang filter
+    if total == 0:
+        try:
+            batch = wp.get_scheduled_for_tomorrow()
+        except Exception as e:
+            print(f"Échec de récupération des articles: {e}")
+            batch = []
+        for p in batch:
+            lang = _detect_lang_from_link(p.get("link", "")) or (languages[0] if languages else "fr")
+            posts_by_lang.setdefault(lang, []).append(dict(p, _lang=lang))
+        total = sum(len(v) for v in posts_by_lang.values())
+
+    if total == 0:
         print("Aucun article programmé pour demain.")
         return
 
-    print(f"{len(posts)} article(s) trouvé(s). Ouverture du projet Claude…")
-    goto_wordpress_project(points)
-    # Ensure chat area is ready (no initial instruction — project already configured)
-    focus_claude()
-    click_point(points["chat_input"])  # Focus input
-    time.sleep(1.0)
+    print(f"{total} article(s) trouvé(s) au total — FR/EN.")
 
-    for i, post in enumerate(posts, start=1):
-        print(f"Traitement article {i}/{len(posts)} — id={post['id']} {post['link']}")
-        content_html = post.get("content", {}).get("rendered", "")
-        if not content_html:
-            print("Contenu vide, passage à l'article suivant…")
-            continue
+    # Process by language to keep the right Claude project selected
+    for lang, posts in posts_by_lang.items():
+        print(f"Ouverture du projet Claude pour la langue: {lang}")
+        goto_language_project(points, lang)
 
-        focus_claude()
-        
-        # For subsequent articles (2+), ensure we scroll down and click "Répondre à Claude"
-        if i > 1:
-            # Scroll down to make sure we see the latest response and input area
-            pyautogui.scroll(-800)  # Scroll down significantly
-            time.sleep(0.5)
-            
-        click_point(points["chat_input"])  # Click on reply box ("Répondre à Claude")
-        time.sleep(0.6)
-        
-        # Paste only the WordPress post content (instructions are defined in the project)
-        paste_text(content_html)
-        time.sleep(0.5)
-        pyautogui.press("enter")
-        print("Contenu envoyé à Claude. Récupération auto (Sélectionner tout)…")
+        for i, post in enumerate(posts, start=1):
+            print(f"[{lang}] Article {i}/{len(posts)} — id={post['id']} {post.get('link','')}")
+            content_html = post.get("content", {}).get("rendered", "")
+            if not content_html:
+                print("Contenu vide, passage à l'article suivant…")
+                continue
+            # Debug: preview payload
+            preview = (content_html or "")
+            print(f"DEBUG: Payload length={len(preview)} chars; sha256={hashlib.sha256(preview.encode('utf-8')).hexdigest()[:12]}")
+            print(f"DEBUG: Payload head=\n{preview[:400]}")
 
-        result = try_select_all_last_json(points, site.key, timeout=45.0)
-        if not result:
-            print("Aucun JSON détecté automatiquement pour cet article. Passage au suivant.")
-            continue
-        new_title = result.get("best_seo_title", "").strip()
-        if not new_title:
-            print("Titre vide, passage.")
-            continue
+            focus_claude()
+            # Ensure we see the latest response and the input area
+            if i > 1:
+                pyautogui.scroll(-800)
+                time.sleep(0.4)
 
-        try:
-            updated = wp.update_post_title(post["id"], new_title)
-            print(f"Titre mis à jour: {updated.get('title', {}).get('rendered', new_title)}")
-            # Mark this JSON as seen so it won't be reused for the next post in the same conversation
+            # Focus input and send the content
+            send_message_html(points, content_html)
+            # Small settle delay before scanning for JSON
+            time.sleep(0.4)
+            print("Contenu envoyé à Claude. Récupération auto (Sélectionner tout)…")
+
+            # Faster retrieval: reduce timeout since responses arrive quickly
+            result = try_select_all_last_json(points, site.key, timeout=20.0)
+            if not result:
+                print("Aucun JSON détecté automatiquement pour cet article. Passage au suivant.")
+                continue
+            new_title = result.get("best_seo_title", "").strip()
+            if not new_title:
+                print("Titre vide, passage.")
+                continue
+
             try:
-                mark_json_seen(site.key, result)
-            except Exception:
-                pass
-        except Exception as e:
-            print(f"Échec mise à jour titre pour post {post['id']}: {e}")
+                updated = wp.update_post_title(post["id"], new_title)
+                print(f"Titre mis à jour: {updated.get('title', {}).get('rendered', new_title)}")
+                try:
+                    mark_json_seen(site.key, result)
+                except Exception:
+                    pass
+            except Exception as e:
+                print(f"Échec mise à jour titre pour post {post['id']}: {e}")
 
 
 def main():
@@ -745,6 +1118,16 @@ def main():
             watchdog.stop()
         except Exception:
             pass
+        
+        # Show completion notification
+        show_completion_notification(
+            "Automation WordPress", 
+            "Le processus d'automatisation s'est termine avec succes!"
+        )
+        show_completion_dialog(
+            "Processus termine", 
+            "L'automatisation WordPress Claude s'est terminee avec succes."
+        )
 
 
 if __name__ == "__main__":
