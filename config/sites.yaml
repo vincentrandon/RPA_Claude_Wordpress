@@ -3,4 +3,11 @@ sites:
     base_url: "https://blog.keerok.tech"
     username: "agencyadmin"
     application_password: "EMft UJCJ ajrj hn0X B8PY R8G5"  # WordPress Application Password
-
+  rudebaguette:
+    base_url: "https://www.rudebaguette.com/"
+    username: "@admCRudeB@"
+    application_password: "s5bJ 2WKE MKbj EInw XLuG ATut"  # WordPress Application Password
+    # Optional: enable multilingual fetch per language (WPML/Polylang)
+    languages: ["en"]
+    # Optional: exclude languages (takes precedence over defaults)
+    exclude_languages: ["fr"]

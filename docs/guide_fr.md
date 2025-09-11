@@ -46,7 +46,7 @@ Calibration (une fois par machine)
 La calibration enregistre des coordonnées UI pour Claude Desktop:
 - Bouton « Projets »
 - Champ « Rechercher des projets »
-- Élément « Wordpress Posts »
+- Élément de la liste correspondant à votre projet (ex: « Discover - Title … »)
 - Première conversation du projet
 - Zone de saisie du chat
 

@@ -3,8 +3,7 @@
 Claude Desktop + WordPress automation (macOS)
 
 This script:
-- Launches Claude Desktop and navigates to the "Projets" view, searches "wordpress",
-  then opens the "Wordpress Posts" project.
+- Launches Claude Desktop and navigates to the "Projets" view, searches your language-specific project (e.g., "Discover - Title FR/EN/DE"), then opens it.
 - Sends an initial instruction in French describing the workflow.
 - For each configured WordPress site, retrieves posts scheduled for tomorrow (status=future),
   sends each post content to Claude, then waits for you to copy Claude's JSON reply
@@ -16,7 +15,7 @@ calibration to capture on-screen coordinates for key clicks in Claude. Run:
 then follow prompts to point at:
 - "Projets" button
 - "Rechercher des projets" input
-- "Wordpress Posts" item (after typing "wordpress post")
+- The list item matching your project label (e.g., "Discover - Title …")
 - First conversation in the project (after opening the project)
 - Chat input area ("Comment puis-je vous aider ?" / "Répondre à Claude...")
 
@@ -224,6 +223,14 @@ class WordPressClient:
 # Claude UI interactions
 # -----------------------
 
+def get_project_search_term(lang: str) -> str:
+    """Return the Claude project search label for a given language.
+    Example outputs: "Discover - Title FR", "Discover - Title EN", "Discover - Title DE".
+    Defaults to upper-cased language code.
+    """
+    code = (lang or "").strip() or "FR"
+    return f"Discover - Title {code.upper()}"
+
 def launch_claude() -> None:
     # Try common app names
     candidates = ["Claude", "Claude Desktop"]
@@ -287,8 +294,8 @@ def calibrate_ui_points() -> None:
     points = {}
     points["btn_projets"] = prompt_point("le bouton 'Projets'")
     points["input_rechercher_projets"] = prompt_point("le champ 'Rechercher des projets'")
-    print("Tapez 'wordpress post' dans ce champ avant de capturer l'élément suivant.")
-    points["item_wordpress_posts"] = prompt_point("l'item de liste 'Wordpress Posts' (ou similaire)")
+    print("Dans le champ de recherche, tapez votre libellé de projet (ex: 'Discover - Title') avant de capturer l'élément suivant.")
+    points["item_wordpress_posts"] = prompt_point("l'item de liste correspondant au projet (ex: 'Discover - Title …')")
     print("Cliquez maintenant sur cet item pour ouvrir le projet, attendez l'affichage des conversations.")
     points["first_conversation"] = prompt_point("la première conversation de la liste du projet")
     points["chat_input"] = prompt_point("la zone de saisie du chat (en bas)")
@@ -797,8 +804,8 @@ def goto_wordpress_project(points: Dict[str, Dict[str, int]]):
     except Exception:
         pass
     # Paste to avoid keyboard layout issues (e.g., AZERTY mapping)
-    # Search for the project using the user's phrasing: "wordpress post"
-    paste_text("wordpress post")
+    # Search for the project using the new phrasing
+    paste_text("Discover - Title")
     time.sleep(1.0)
 
     # Prefer keyboard navigation: open first result with Down + Enter
@@ -863,7 +870,7 @@ def _detect_lang_from_link(link: str) -> Optional[str]:
 
 
 def goto_language_project(points: Dict[str, Dict[str, int]], lang: str):
-    term = f"wordpress post {lang.lower()}".strip()
+    term = get_project_search_term(lang)
     # Ensure app focused and window normalized
     focus_claude()
     wait_until(lambda: is_claude_running() and claude_window_count() > 0, timeout=20)

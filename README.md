@@ -4,7 +4,7 @@ Claude Desktop + WordPress Automation (macOS)
 This tool automates a workflow in Claude Desktop to generate SEO titles for scheduled WordPress posts and updates them via the WordPress REST API.
 
 What it does
-- Opens Claude Desktop, goes to `Projets`, searches `wordpress post fr` or `wordpress post en` depending on post language, opens the matching project, then pastes content.
+- Opens Claude Desktop, goes to `Projets`, searches `Discover - Title FR` or `Discover - Title EN` (or `Discover - Title DE`, etc.) depending on post language, opens the matching project, then pastes content.
 - Sends an initial instruction (in French) that asks Claude to respond only with a strict JSON containing `best_seo_title`.
 - For each WordPress site, fetches posts scheduled for tomorrow (status `future`), sends the post content to Claude, then waits for you to copy Claude's JSON reply to the clipboard. The script parses it and updates the WordPress post title.
 
@@ -34,7 +34,7 @@ Install
    Follow prompts to point at:
    - Projets button
    - Rechercher des projets input
-   - Wordpress Posts item (optional; keyboard open via Down+Enter also works)
+   - Project list item matching your label (e.g., "Discover - Title …")
    - First conversation in the project (after opening the project)
    - Chat input area
 
@@ -46,9 +46,9 @@ Run
   python claude_wp_automation.py run --all
 
 Multilingual notes
-- If you use WPML/Polylang, add optional `languages` under each site in `config/sites.yaml`, e.g. `languages: [fr, en]`.
+- If you use WPML/Polylang, add optional `languages` under each site in `config/sites.yaml`, e.g. `languages: [fr, en, de]`.
 - You can exclude languages per site with `exclude_languages`, e.g. `exclude_languages: [fr]` to process only English.
-- The script fetches scheduled posts per language via the REST API (param `lang`) and switches Claude projects: `wordpress post fr` or `wordpress post en`.
+- The script fetches scheduled posts per language via the REST API (param `lang`) and switches Claude projects by searching: `Discover - Title FR` / `Discover - Title EN` / `Discover - Title DE` (based on language code).
 
 Workflow notes
 - After sending each post, the script pauses and asks you to copy Claude’s reply (Cmd+C). Press Enter in the terminal to continue. The script reads the clipboard, parses JSON, and updates the post.
